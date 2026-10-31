@@ -1,7 +1,9 @@
 import { join } from 'node:path'
+import type { Context } from '@earendil-works/chord'
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context'
 import type { Models } from '@earendil-works/pi-ai'
 import {
+  type ConversationId,
   type Cursor,
   type EntryRecord,
   type Extension,
@@ -38,7 +40,7 @@ import { defaultExtensionExclusions, resolveDesktopExtensions } from './extensio
 import { decodeConversationId, decodeEntryId } from './identity.ts'
 import { reconcileHumanInputActivity } from './input-admission.ts'
 import { migrateConversationCapabilities } from './legacy-capability-migration.ts'
-import { openLiveExtensions } from './live-extensions.ts'
+import { openLiveExtensions, PackageCleanupError } from './live-extensions.ts'
 
 export { decodeConversationId, decodeEntryId, decodeSubmissionId } from './identity.ts'
 
@@ -47,6 +49,7 @@ let runtime: Promise<Harness> | undefined
 let closing = false
 let admissionOpen = true
 let admissionClosures = 0
+let pendingInputSubmissions = 0
 let generationFailure: unknown
 let runtimeStorage: Storage | undefined
 let shutdown: Promise<void> | undefined
@@ -109,6 +112,20 @@ export async function withDurableAdmissionClosed<T>(operation: () => Promise<T>)
   }
 }
 
+/** Own the asynchronous gap between selection lookup and the native acceptance receipt. */
+export async function withDurableInputSubmission<T>(
+  operation: () => Promise<T>,
+  acceptedWork: boolean,
+): Promise<T> {
+  if (!acceptedWork) assertDurableAdmissionOpen()
+  pendingInputSubmissions += 1
+  try {
+    return await operation()
+  } finally {
+    pendingInputSubmissions -= 1
+  }
+}
+
 async function openExtensions() {
   const directory = getDesktopUserDataPath()
   return openLiveExtensions(
@@ -118,6 +135,8 @@ async function openExtensions() {
       stateDirectory: join(directory, 'notebook'),
       environmentId: new NodeExecutionEnv({ cwd: getDesktopWorkingDirectory() }).id,
       getNotebookStoragePolicy: readInstalledNotebookStoragePolicy,
+      withAdmissionClosed: withDurableAdmissionClosed,
+      hasPendingInputs: () => pendingInputSubmissions > 0,
     },
     [requireRuntimeDelivery().extension],
   )
@@ -165,15 +184,17 @@ async function openRuntime() {
   assertDurableAdmissionOpen()
   let storage: Storage | undefined
   let opened: Harness | undefined
+  let installed: Awaited<ReturnType<typeof openExtensions>> | undefined
   try {
     storage = await openNodeSqliteStorage(join(getDesktopUserDataPath(), 'durable.sqlite'))
-    const [, installed] = await Promise.all([refreshDurableSettings(), getExtensions()])
-    const { registry, packages } = installed
+    await refreshDurableSettings()
+    installed = await getExtensions()
+    const { registry, packages, assertReady } = installed
     const harness = await Harness.open(
       storage,
       {
         models: liveModels(() => {
-          installed.assertReady()
+          assertReady()
           if (!activeModels) throw new Error('Durable model access is unavailable.')
           return activeModels
         }),
@@ -202,7 +223,7 @@ async function openRuntime() {
     opened = harness
     await harness.root(runtimeContext)
     await migrateRuntimeState(harness, storage, installed)
-    packages.bind(harness)
+    await packages.bind(harness, storage)
     await bindInstalledPluginRuntime({ harness, storage })
     await reconcileHumanInputActivity(harness, runtimeContext)
     await requireRuntimeDelivery().reconcileSources()
@@ -211,15 +232,19 @@ async function openRuntime() {
     return harness
   } catch (error) {
     try {
+      if (error instanceof PackageCleanupError) throw error
+      await installed?.packages.closeBeforeHarness()
       if (opened) await opened.close(runtimeContext)
       else await storage?.close(runtimeContext)
       if (opened) await unbindPluginRuntime(opened)
+      await installed?.packages.close()
     } catch (cleanup) {
       // Keep the rejected acquisition published. Rebinding after failed cleanup
       // could leave old native invocations using disposed component resources.
       throw new AggregateError([error, cleanup], 'Durable startup and cleanup failed.')
     }
     runtimeStorage = undefined
+    extensions = undefined
     // Only a fully cleaned failed acquisition is idle and safe to retry or reload.
     runtime = undefined
     throw error
@@ -234,14 +259,16 @@ export async function getDurableRuntime() {
 
 export async function inspectDurableActivity() {
   // Do not open/resume an unused harness merely to decide whether dev can reload.
-  if (!runtime) return { tasks: 0, blockedTasks: 0, submissions: 0 }
+  if (!runtime) return { tasks: 0, blockedTasks: 0, submissions: pendingInputSubmissions }
   const inspection = await (await runtime).inspect(runtimeContext)
   return {
     tasks: inspection.tasks.filter(
       (task) => !task.record.background && task.state.kind !== 'blocked',
     ).length,
     blockedTasks: inspection.tasks.filter((task) => task.state.kind === 'blocked').length,
-    submissions: inspection.submissions.filter((submission) => submission.type === 'input').length,
+    submissions:
+      inspection.submissions.filter((submission) => submission.type === 'input').length +
+      pendingInputSubmissions,
   }
 }
 
@@ -297,7 +324,13 @@ export async function resolveDefaultRuntimeAgent(request: ComposerStateRequest =
     ...(model ? { model } : {}),
     thinkingLevel: defaults.thinkingLevel,
     ...(request.composerExtensions === undefined
-      ? { extensions: { remove: defaultExtensionExclusions() } }
+      ? {
+          extensions: {
+            remove: defaultExtensionExclusions(
+              (await getExtensions()).packages.defaultExclusions(),
+            ),
+          },
+        }
       : selection),
   }
 }
@@ -328,7 +361,25 @@ export async function createRuntimeConversation(request: ComposerStateRequest = 
 export async function resolveRuntimeExtensions(request: ComposerStateRequest) {
   const installed = await getExtensions()
   await installed.refresh()
-  return resolveDesktopExtensions(request, installed.registry)
+  const selected = resolveDesktopExtensions(
+    request,
+    installed.registry,
+    installed.packages.defaultExclusions(),
+  )
+  installed.packages.assertSelection(selected.extensions.map((extension) => extension.name))
+  return selected
+}
+
+export async function getRuntimeComponentAdmission(selectedExtensionNames: readonly string[]) {
+  return (await getExtensions()).packages.admissionFor(selectedExtensionNames)
+}
+
+export async function rejoinRuntimeComponentInput(
+  conversationId: ConversationId,
+  requestId: string,
+  context: Context,
+) {
+  return (await getExtensions()).packages.rejoinInput(conversationId, requestId, context)
 }
 
 export async function getAvailableRuntimeExtensions() {
@@ -475,6 +526,7 @@ export function disposeDurableRuntime() {
   closing = true
   shutdown = (async () => {
     const harness = runtime ? await runtime : undefined
+    if (extensions) await (await extensions).packages.closeBeforeHarness()
     // Closing joins native invocations. Never retire their services or package
     // resources if that join fails; the backend must report a failed shutdown.
     await harness?.close(runtimeContext)

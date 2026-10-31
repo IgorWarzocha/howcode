@@ -12,6 +12,14 @@ const PackageRecordSchema = Schema.Struct({
   name: Schema.optionalKey(Schema.String),
   location: Schema.optionalKey(Schema.String.check(Schema.isPattern(managedLocation))),
   revision: Schema.optionalKey(Schema.String),
+  component: Schema.optionalKey(
+    Schema.Struct({
+      integrity: Schema.NonEmptyString,
+      sha256: Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/)),
+      grants: Schema.Array(Schema.NonEmptyString),
+      enabled: Schema.Boolean,
+    }),
+  ),
 })
 export type PackageRecord = typeof PackageRecordSchema.Type
 const PackageSettingsSchema = Schema.Struct({

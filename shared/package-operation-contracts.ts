@@ -2,7 +2,7 @@ import * as Schema from 'effect/Schema'
 
 export const PackageMutationInputSchema = Schema.Struct({
   requestId: Schema.NonEmptyString,
-  kind: Schema.Literals(['install', 'update', 'remove']),
+  kind: Schema.Literals(['install', 'update', 'remove', 'enable', 'disable']),
   source: Schema.NonEmptyString,
 })
 export type PackageMutationInput = typeof PackageMutationInputSchema.Type
@@ -11,6 +11,8 @@ export type PackageMutationInput = typeof PackageMutationInputSchema.Type
 export const PackageMutationRequestSchema = Schema.Struct({
   ...PackageMutationInputSchema.fields,
   originConversationId: Schema.optionalKey(Schema.NonEmptyString),
+  /** Host-owned verified preview identity, never accepted by the ordinary source installer. */
+  approvedToken: Schema.optionalKey(Schema.NonEmptyString),
 })
 export type PackageMutationRequest = typeof PackageMutationRequestSchema.Type
 

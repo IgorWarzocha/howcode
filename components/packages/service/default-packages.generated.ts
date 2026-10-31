@@ -1,5 +1,6 @@
 // Generated distribution defaults; activation belongs to the profile package inventory.
 export const defaultComponentPackages = [
+  '@howaboua/howcode-marketplace',
   '@howaboua/howcode-classic-navigation',
   '@howaboua/howcode-git',
   '@howaboua/howcode-intelligent-ui',

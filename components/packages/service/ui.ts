@@ -223,11 +223,12 @@ export async function createPackageUiService(
     await components.refresh(installed, packageId)
     componentInventory = installed
     await publishComponentStatus()
-    retireChanged(new Map(installed.map((item) => [packageId(item.source), item])))
+    const enabled = installed.filter((item) => item.component?.enabled !== false)
+    retireChanged(new Map(enabled.map((item) => [packageId(item.source), item])))
     const next = new Map<string, UiGeneration>()
     const nextScanned = new Map<string, InstalledPackage>()
     const inspected = await Promise.all(
-      installed.map(async (item) => {
+      enabled.map(async (item) => {
         const id = packageId(item.source)
         return { id, item, generation: await inspectGeneration(id, item) }
       }),

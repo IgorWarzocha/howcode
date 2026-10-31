@@ -6,8 +6,12 @@ import {
   type RegistryReader,
 } from '@earendil-works/pi-durable'
 import { installedPluginGeneration } from '../plugins/runtime.ts'
+import { validateComponentProviders } from '../settings/models.ts'
 import { createDesktopExtensionRegistry } from './extension-composition.ts'
 import { loadInstalledPackages, type PackageLoadOptions } from './packages.ts'
+
+/** Failed resource cleanup must keep acquisition closed, not masquerade as retryable idle. */
+export class PackageCleanupError extends AggregateError {}
 
 /** Live, atomically published package registry and generation-boundary failure policy. */
 export async function openLiveExtensions(
@@ -17,6 +21,7 @@ export async function openLiveExtensions(
   const packages = await loadInstalledPackages(options)
   let failure: { error: unknown } | undefined
   try {
+    await packages.refresh()
     const reload = defineExtension({
       name: 'howcode.package-reload',
       hooks: [
@@ -30,6 +35,7 @@ export async function openLiveExtensions(
       ],
     })
     let current = createDesktopExtensionRegistry(packages.extensions, [reload, ...host])
+    validateComponentProviders(packages.providers)()
     let pluginGeneration = installedPluginGeneration()
     const listeners = new Set<() => void>()
     const registry: RegistryReader = {
@@ -43,11 +49,16 @@ export async function openLiveExtensions(
     }
     async function refresh() {
       try {
-        const packagesChanged = await packages.refresh((installed) => {
+        const packagesChanged = await packages.refresh((installed, providers) => {
           const next = createDesktopExtensionRegistry(installed, [reload, ...host])
-          current = next
-          for (const listener of listeners) listener()
+          const publishProviders = validateComponentProviders(providers)
+          return () => {
+            publishProviders()
+            current = next
+            for (const listener of listeners) listener()
+          }
         })
+        if (packagesChanged === undefined) return
         if (!packagesChanged && pluginGeneration !== installedPluginGeneration()) {
           current = createDesktopExtensionRegistry(packages.extensions, [reload, ...host])
           for (const listener of listeners) listener()
@@ -68,7 +79,12 @@ export async function openLiveExtensions(
       },
     }
   } catch (error) {
-    await packages.close()
+    try {
+      await packages.closeBeforeHarness()
+      await packages.close()
+    } catch (cleanup) {
+      throw new PackageCleanupError([error, cleanup], 'Package startup and cleanup failed.')
+    }
     throw error
   }
 }

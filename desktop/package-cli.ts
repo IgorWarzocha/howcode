@@ -6,7 +6,7 @@ import {
   waitComponentStatus,
 } from '../components/packages/service/index.ts'
 import type { InstalledComponentDescriptor } from '../shared/installed-component-contracts.ts'
-import { getDurableHostVersion } from './durable-runtime/packages.ts'
+import { getDurableHostVersion } from './durable-runtime/package-modules.ts'
 import { getDesktopUserDataPath } from './user-data-path.ts'
 
 type ActivationOperation = 'install' | 'remove' | 'list'

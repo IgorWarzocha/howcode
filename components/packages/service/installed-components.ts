@@ -331,15 +331,17 @@ export function createInstalledComponents(lifecycle?: InstalledComponentLifecycl
     async refresh(installed: InstalledPackage[], identify: (source: string) => string) {
       const next = new Map<string, Generation>()
       const prepared = await Promise.all(
-        installed.map(async (item) => {
-          const id = identify(item.name ? `npm:${item.name}` : item.source)
-          const previous = generations.get(id)
-          const generation =
-            previous?.root === item.root && previous.descriptor.revision === item.revision
-              ? previous
-              : await prepare(item, id)
-          return { id, generation }
-        }),
+        installed
+          .filter((item) => item.component?.enabled !== false)
+          .map(async (item) => {
+            const id = identify(item.name ? `npm:${item.name}` : item.source)
+            const previous = generations.get(id)
+            const generation =
+              previous?.root === item.root && previous.descriptor.revision === item.revision
+                ? previous
+                : await prepare(item, id)
+            return { id, generation }
+          }),
       )
       for (const { id, generation } of prepared) if (generation) next.set(id, generation)
       retainPreparedServices(next, active)

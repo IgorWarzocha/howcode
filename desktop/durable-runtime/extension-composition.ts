@@ -40,8 +40,14 @@ export function createDesktopExtensionRegistry(
 }
 
 /** Selection is independent of directories and presentation. Explicit lists are exact. */
-export function resolveDesktopExtensions(request: ComposerStateRequest, registry: RegistryReader) {
-  const excluded = new Set(defaultExtensionExclusions().map((extension) => extension.name))
+export function resolveDesktopExtensions(
+  request: ComposerStateRequest,
+  registry: RegistryReader,
+  additionalExclusions: readonly Extension[] = [],
+) {
+  const excluded = new Set(
+    defaultExtensionExclusions(additionalExclusions).map((extension) => extension.name),
+  )
   const names =
     request.composerExtensions ??
     registry
@@ -68,6 +74,6 @@ export function resolveDesktopExtensions(request: ComposerStateRequest, registry
 }
 
 /** Default conversations follow live host packages. Explicit choices stay exact. */
-export function defaultExtensionExclusions(): Extension[] {
-  return [AttachmentTools, AppControlTools, ...installedDefaultExtensionExclusions()]
+export function defaultExtensionExclusions(additional: readonly Extension[] = []): Extension[] {
+  return [AttachmentTools, AppControlTools, ...installedDefaultExtensionExclusions(), ...additional]
 }

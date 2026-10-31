@@ -8,6 +8,8 @@ Read package settings under the inventory barrier: a surviving preparing receipt
 
 Native termination is a request: Durable may finish other tools in the round first. Return pending and release the operation lease; only the real idle boundary admits activation. Never force a context-reset handoff or keep a foreground waiter to simulate an immediate yield.
 
+Marketplace mutations reuse this inventory/receipt barrier. Install exactly the archive bytes reviewed before trust, not a second name/version resolution; install disabled and require separate reviewed enablement. Rejoin durable receipts before looking up transient review tokens. Never overwrite a direct or linked source through marketplace replacement, or report inventory commit as runtime activation.
+
 Reconcile committed inventory before returning the service: a browser catalog query is not a startup barrier. CLI readiness requires a live owner process and lease renewal observed during that CLI call, not merely a recent persisted timestamp; retire its status before native cleanup, and let abrupt exit or stalled publication become pending rather than persisted ready.
 
 Validate compiler linking under stock Node. Its CommonJS import namespaces include synthetic names such as `module.exports`; do not turn them into JavaScript identifiers or invent default exports for SDK modules.

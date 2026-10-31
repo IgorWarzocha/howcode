@@ -153,18 +153,12 @@ export function createPluginConversations(): PluginConversations {
       await getAssociatedConversation(id)
       const conversation = await resolveConversation(id)
       const agent = await conversation.agent(runtimeContext)
-      if (agent.extensions.some((selected) => selected.name === name) === enabled) return
-      const extension = (await resolveRuntimeExtensions({ composerExtensions: [name] }))
-        .extensions[0]
-      if (!extension) throw new Error(`Extension not installed: ${name}`)
-      await conversation.configure(
-        {
-          extensions: enabled
-            ? [...agent.extensions, extension]
-            : agent.extensions.filter((selected) => selected.name !== name),
-        },
-        runtimeContext,
-      )
+      if (agent.extensions.some((extension) => extension.name === name) === enabled) return
+      const current = agent.extensions.map((extension) => extension.name)
+      const selected = await resolveRuntimeExtensions({
+        composerExtensions: enabled ? [...current, name] : current.filter((item) => item !== name),
+      })
+      await conversation.configure(selected, runtimeContext)
     },
     compactContext: async (id) => {
       await getAssociatedConversation(id)

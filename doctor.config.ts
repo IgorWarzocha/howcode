@@ -23,6 +23,15 @@ export default {
         rules: ['react-doctor/async-await-in-loop'],
       },
       {
+        // Components acquire and bind shared Harness resources in order. Stop on failure before
+        // acquiring later owners or advancing disposal past a resource that failed to release.
+        files: [
+          'desktop/durable-runtime/packages.ts',
+          'desktop/durable-runtime/package-resources.ts',
+        ],
+        rules: ['react-doctor/async-await-in-loop'],
+      },
+      {
         files: ['src/desktop-host/composer-attachments.ts'],
         rules: ['react-doctor/path-traversal-risk'],
       },

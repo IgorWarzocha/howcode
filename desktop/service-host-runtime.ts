@@ -49,6 +49,7 @@ import {
 } from './chat-repository/db.ts'
 import { setChatDiffPreferences } from './chat-repository.ts'
 import { bindAppControl } from './durable-runtime/app-control-tool.ts'
+import { createMarketplaceHost } from './durable-runtime/component-installation.ts'
 import {
   bindRuntimeDelivery,
   getDurableRuntime,
@@ -60,7 +61,7 @@ import {
   withDurableAdmissionClosed,
 } from './durable-runtime/host.ts'
 import { createInputDelivery, InputDeliveryExtension } from './durable-runtime/input-delivery.ts'
-import { getDurableHostVersion } from './durable-runtime/packages.ts'
+import { getDurableHostVersion } from './durable-runtime/package-modules.ts'
 import { completeGitCommitMessage } from './git-integration/git-commit-message.ts'
 import { cleanupLegacyCheckpoints } from './git-integration/legacy-checkpoints.ts'
 import { getDirectoryGitOpsMode } from './git-integration/metadata.ts'
@@ -148,11 +149,12 @@ const hostVersion = await getDurableHostVersion()
 
 const legacyPeople = peopleStorage.read()
 if (!Array.isArray(legacyPeople)) throw new Error('Invalid saved People directory.')
-await createPackageManager({
+const packageManager = createPackageManager({
   directory: getDesktopUserDataPath(),
   cwd: process.cwd(),
   hostVersion,
-}).seedDefaults(
+})
+await packageManager.seedDefaults(
   defaultComponentPackages,
   path.dirname(fileURLToPath(import.meta.url)),
   legacyPeople.length > 0 ? [] : ['@howaboua/howcode-people'],
@@ -189,6 +191,7 @@ const pluginsComponent = await createInstalledPluginServices(
         : undefined,
     ),
     models: getDurableModels,
+    marketplace: createMarketplaceHost(packageManager, readRuntimePackageActivation),
     notebookStorage: notebookStorageHost,
     sidebar: createSidebarHost(workingDirectoryPeers),
     terminal: {

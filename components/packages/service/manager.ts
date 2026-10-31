@@ -1,8 +1,6 @@
-import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, rm, stat } from 'node:fs/promises'
 import { dirname, extname, join, resolve } from 'node:path'
-import { promisify } from 'node:util'
 import {
   howcodeMetadata,
   linkedDurablePackages,
@@ -18,8 +16,14 @@ import {
   type PackageOperationTarget,
 } from '../../../shared/package-operation-contracts.ts'
 import { legacyBoardPackageReplacement } from './board-package-cutover.ts'
+import {
+  type ComponentEnablementRequest,
+  createComponentMutations,
+  type VerifiedInstallationRequest,
+} from './component-mutations.ts'
 import { installedSeedName, readSeededDefaults, writeSeededDefaults } from './default-seeding.ts'
 import { snapshotDistributionPackages } from './distribution-snapshot.ts'
+import { installManaged, requireBun } from './installation.ts'
 import { type PackageMutationPlan, runPackageOperation } from './operation-storage.ts'
 import { type PackageSource, parsePackageSource } from './source'
 import {
@@ -30,7 +34,6 @@ import {
   writePackageState,
 } from './state'
 
-const run = promisify(execFile)
 const extensionFileTypes = new Set(['.ts', '.js', '.mts', '.mjs', '.cts', '.cjs'])
 
 export interface InstalledPackage {
@@ -42,6 +45,8 @@ export interface InstalledPackage {
   version?: string
   /** Changes on explicit install/update, including local sources. */
   revision?: string
+  /** Reviewed native component state. Missing means the existing direct-install contract. */
+  component?: PackageRecord['component']
 }
 
 export interface PackageManagerOptions {
@@ -60,6 +65,8 @@ export interface PackageManager {
   ): Promise<PackageOperationReceipt>
   operation(id: string): Promise<PackageOperationReceipt | undefined>
   operations(): Promise<PackageOperationReceipt[]>
+  installVerified(request: VerifiedInstallationRequest): Promise<PackageOperationReceipt>
+  setComponentEnabled(request: ComponentEnablementRequest): Promise<PackageOperationReceipt>
   /** Proof of the known bundled-Board inventory cutover, committed with its replacement. */
   requiresBoardSelectionMigration(): Promise<boolean>
   /** Register distribution defaults once; subsequent removals remain authoritative. */
@@ -150,48 +157,6 @@ function checkPeerDependencies(
   }
 }
 
-async function installManaged(
-  source: Exclude<PackageSource, { kind: 'local' }>,
-  target: string,
-): Promise<string> {
-  if (source.kind === 'npm') {
-    await mkdir(target, { recursive: true })
-    await writeFile(
-      join(target, 'package.json'),
-      JSON.stringify({
-        private: true,
-        dependencies: { [source.name]: source.spec.slice(source.name.length + 1) || 'latest' },
-      }),
-    )
-    await run('bun', ['install', '--omit=peer'], { cwd: target })
-    return join(target, 'node_modules', source.name)
-  }
-  await run('git', ['clone', '--', source.url, target])
-  if (source.ref !== undefined) {
-    await run('git', ['fetch', 'origin', source.ref], { cwd: target })
-    await run('git', ['checkout', '--detach', 'FETCH_HEAD'], { cwd: target })
-  }
-  try {
-    await stat(join(target, 'package.json'))
-  } catch (error) {
-    if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return target
-    throw error
-  }
-  await run('bun', ['install', '--omit=peer'], { cwd: target })
-  return target
-}
-
-async function requireBun(): Promise<void> {
-  try {
-    await run('bun', ['--version'])
-  } catch (error) {
-    throw new Error(
-      'Bun is required to install npm and git packages. Install Bun and ensure it is on PATH.',
-      { cause: error },
-    )
-  }
-}
-
 export function createPackageManager(options: PackageManagerOptions): PackageManager {
   const directory = resolve(options.directory, 'packages')
   const cwd = resolve(options.cwd)
@@ -220,12 +185,14 @@ export function createPackageManager(options: PackageManagerOptions): PackageMan
       root,
       ...(record.name === undefined ? {} : { name: record.name }),
       ...(record.revision === undefined ? {} : { revision: record.revision }),
+      ...(record.component === undefined ? {} : { component: record.component }),
     }
   }
   const describe = async (record: PackageRecord): Promise<InstalledPackage> => {
     const installed = identify(record)
     return { ...installed, ...(await packageMetadata(installed.root, options.hostVersion)) }
   }
+  const componentMutations = createComponentMutations({ settings, sources, describe })
   const cleanup = async (record: PackageRecord) => {
     if (record.location) await rm(join(sources, record.location), { recursive: true, force: true })
   }
@@ -297,7 +264,11 @@ export function createPackageManager(options: PackageManagerOptions): PackageMan
       run: async () => {
         if (request.kind === 'update' && !selected)
           throw new Error(`Package is not installed: ${request.source}`)
+        if (selected?.component)
+          throw new Error('Review this component in Marketplace before installing another version.')
         const installed = await prepareInstallation(candidate)
+        if (records.some((item) => item.component && item.name === installed.name))
+          throw new Error('This component is managed by Marketplace. Review its replacement there.')
         const record = {
           ...candidate,
           ...(installed.name === undefined ? {} : { name: installed.name }),
@@ -314,6 +285,8 @@ export function createPackageManager(options: PackageManagerOptions): PackageMan
   }
   const mutate = (input: PackageMutationRequest, caller: PackageOperationCaller) => {
     const request = Schema.decodeUnknownSync(PackageMutationRequestSchema)(input)
+    if (request.approvedToken || request.kind === 'enable' || request.kind === 'disable')
+      throw new Error('Component enablement requires the reviewed installation boundary.')
     const normalized = { ...request, source: normalizedSource(request.source, cwd).source }
     return runPackageOperation(settings, normalized, caller, (records) =>
       prepareMutation(normalized, records),
@@ -334,6 +307,10 @@ export function createPackageManager(options: PackageManagerOptions): PackageMan
         (await readPackageState(settings)).operations.find((operation) => operation.id === id),
       ),
     operations: () => serialized(async () => (await readPackageState(settings)).operations),
+    installVerified: (request) =>
+      serialized(async () => (await componentMutations.install(request)).receipt),
+    setComponentEnabled: (request) =>
+      serialized(async () => (await componentMutations.enablement(request)).receipt),
     requiresBoardSelectionMigration: () =>
       serialized(async () => (await readPackageState(settings)).boardSelectionMigration === true),
     seedDefaults: (names, distributionDirectory, skipped = []) =>

@@ -1,5 +1,6 @@
 export type { PackageOperationHost } from './activation.ts'
 export type { InstalledComponentDefinition } from './component-loader.ts'
+export { componentMutationScope } from './component-mutations.ts'
 export { waitComponentStatus } from './component-status.ts'
 export { defaultComponentPackages } from './default-packages.generated.ts'
 export type { InstalledComponentLifecycle } from './installed-components.ts'

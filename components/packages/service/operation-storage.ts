@@ -45,7 +45,8 @@ export async function runPackageOperation<T>(
     if (
       previous.kind !== request.kind ||
       previous.source !== request.source ||
-      previous.originConversationId !== request.originConversationId
+      previous.originConversationId !== request.originConversationId ||
+      previous.approvedToken !== request.approvedToken
     )
       throw new Error(
         `Package request ID is already bound to a different operation: ${request.requestId}`,
